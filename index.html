@@ -234,29 +234,25 @@ async function roomNet(c){const room=await window.claude.use('room');if(!room)th
  r.onPeers(ch=>{const o=ch.peers.find(p=>!p.sameTab&&p.kind==='viewer'&&p.presence&&p.presence.app==='blk'&&p.presence.code===c);onOpp(o?o.presence:null)},()=>status('接続が切れました'));
  r.onConnection(ok=>status(ok?'ルーム '+c+' に接続中':'再接続中…'));
  return{send:s=>r.presence(s).catch(()=>{}),close:()=>{try{r!==room?r.leave():r.presence({app:null,code:null})}catch(e){}}}}
-function loadPeer(){return new Promise((ok,ng)=>{if(window.Peer)return ok();const s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';s.onload=ok;s.onerror=()=>ng(new Error('通信ライブラリを読み込めませんでした'));document.head.appendChild(s)})}
-async function peerNet(c){await loadPeer();const hid='norenblk-room-'+c;
- const cfg={config:{iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:['turn:eu-0.turn.peerjs.com:3478','turn:us-0.turn.peerjs.com:3478'],username:'peerjs',credential:'peerjsp'}]}};
- let peer=null,conn=null,lastS=null,alive=true,tmr=0,fails=0;
- const retry=ms=>{if(!alive)return;clearTimeout(tmr);tmr=setTimeout(start,ms)};
- const rec=p=>p.on('disconnected',()=>{if(alive&&peer===p&&!p.destroyed)setTimeout(()=>{try{if(peer===p&&!p.destroyed&&p.disconnected)p.reconnect()}catch(e){}},800)});
- const setup=k=>{if(conn&&conn.open&&conn!==k){try{k.close()}catch(e){}return}conn=k;
-  k.on('open',()=>{clearTimeout(tmr);fails=0;status('ルーム '+c+'：相手とつながりました');if(lastS)k.send(lastS)});
-  k.on('data',onOpp);
-  k.on('close',()=>{if(conn===k){conn=null;onOpp(null);status('ルーム '+c+'：相手が抜けました（待機中）');retry(1200)}});k.on('error',()=>{})};
- function start(){if(!alive)return;clearTimeout(tmr);const o=peer;peer=null;try{o&&o.destroy()}catch(e){}conn=null;
-  const p=new Peer(hid,cfg);peer=p;rec(p);
-  p.on('open',()=>status('ルーム '+c+'：相手を待っています'));
-  p.on('connection',k=>{if(peer===p)setup(k)});
-  p.on('error',e=>{if(peer!==p)return;if(e.type==='unavailable-id'){peer=null;p.destroy();guest()}else{status('通信エラー（'+e.type+'）再接続中…');retry(2500)}})}
- function guest(){if(!alive)return;const g=new Peer(cfg);peer=g;rec(g);
-  g.on('open',()=>{status('ルーム '+c+'：相手に接続中…');setup(g.connect(hid,{reliable:true}));clearTimeout(tmr);
-   tmr=setTimeout(()=>{if(!(conn&&conn.open)){fails++;status(fails>=3?'つながりにくい回線です。片方をモバイル回線にすると改善することがあります（再試行中）':'ルーム '+c+'：再試行中…');start()}},12000)});
-  g.on('error',e=>{if(peer!==g)return;status('ルーム '+c+'：再試行中…（'+e.type+'）');retry(2000)})}
- document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible'||!alive||(conn&&conn.open))return;if(!peer||peer.destroyed)start();else if(peer.disconnected)try{peer.reconnect()}catch(e){start()}});
- start();
- return{send:s=>{lastS=s;if(conn&&conn.open)try{conn.send(s)}catch(e){}},close:()=>{alive=false;clearTimeout(tmr);try{peer&&peer.destroy()}catch(e){}}}}
-async function connect(c){status('接続中…');try{net=window.claude&&window.claude.use?await roomNet(c):await peerNet(c);code=c;me.code=c;return true}catch(e){net=null;status('接続できませんでした');return e.message||'接続できませんでした'}}
+function loadMqtt(){return new Promise((ok,ng)=>{if(window.mqtt)return ok();const s=document.createElement('script');s.src='https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js';s.onload=ok;s.onerror=()=>ng(new Error('通信ライブラリを読み込めませんでした'));document.head.appendChild(s)})}
+/* relay through two public MQTT brokers over WebSocket (no WebRTC, works across any network) */
+async function relayNet(c){await loadMqtt();const mid=Math.random().toString(36).slice(2,10),base='norenblk/v2/'+c+'/';
+ let lastS=null,seq=0,oid=null,oseen=0,oseq=-1;
+ const live=()=>oid&&Date.now()-oseen<6000;
+ const upd=()=>status(!cls.some(k=>k.connected)?'ルーム '+c+'：サーバーに接続中…':live()?'ルーム '+c+'：相手とつながりました':'ルーム '+c+'：相手を待っています');
+ const cls=['wss://broker.emqx.io:8084/mqtt','wss://broker.hivemq.com:8884/mqtt'].map(u=>{
+  const k=mqtt.connect(u,{clientId:'nb'+mid+Math.random().toString(36).slice(2,6),clean:true,reconnectPeriod:2000,connectTimeout:8000,keepalive:20});
+  k.on('connect',()=>{k.subscribe(base+'+');pub();upd()});k.on('offline',upd);k.on('close',upd);k.on('error',()=>{});
+  k.on('message',(t,buf)=>{const id=t.slice(base.length);if(id===mid)return;let d;try{d=JSON.parse(new TextDecoder().decode(buf))}catch(e){return}
+   if(!d||typeof d!=='object')return;if(id!==oid){if(live())return;oid=id;oseq=-1}
+   const q=+d.q||0;if(q<=oseq)return;oseq=q;oseen=Date.now();onOpp(d.s);upd()});
+  return k});
+ function pub(){if(!lastS)return;const m=JSON.stringify({q:++seq,s:lastS});for(const k of cls)if(k.connected)try{k.publish(base+mid,m)}catch(e){}}
+ const hb=setInterval(()=>{pub();if(oid&&!live()){oid=null;onOpp(null)}upd()},1000);
+ document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')for(const k of cls)if(!k.connected)try{k.reconnect()}catch(e){}});
+ upd();
+ return{send:s=>{lastS=s;pub()},close:()=>{clearInterval(hb);for(const k of cls)try{k.end(true)}catch(e){}}}}
+async function connect(c){status('接続中…');try{net=window.claude&&window.claude.use?await roomNet(c):await relayNet(c);code=c;me.code=c;return true}catch(e){net=null;status('接続できませんでした');return e.message||'接続できませんでした'}}
 function leave(){if(net){net.close();net=null}opp=null;status('オフライン')}
 function startMatch(g){gid=g;seen=0;newGame('vs');phase='count';countT=3000;me.st='play';me.g=g;me.sent=0;me.inc=0;me.b=boardStr();push();ov('')}
 function endGame(res,msg){if(phase==='over')return;phase='over';if(G&&!G.over){G.over=true;G.end=performance.now()}
