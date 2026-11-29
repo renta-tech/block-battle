@@ -141,20 +141,24 @@ addEventListener('blur',()=>{inp.l=inp.r=inp.soft=false;inp.dir=0});
 for(const b of document.querySelectorAll('.pb')){const a=b.dataset.a;
  b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);b.classList.add('on');act(a,true);au()});
  const up=()=>{b.classList.remove('on');act(a,false)};b.addEventListener('pointerup',up);b.addEventListener('pointercancel',up);b.addEventListener('contextmenu',e=>e.preventDefault())}
-/* gestures: drag = move, slow drag down = soft drop, flick down = hard drop, flick up = hold, tap left/right half = rotate, 2nd finger = 180 */
+/* gestures: drag = move, slow drag down = soft drop, double tap / flick down = hard drop, flick right = hold, tap left/right half = rotate, 2nd finger = 180 */
 const stage=$('#stage'),tp={id:null,sm:[]};
 stage.addEventListener('pointerdown',e=>{if(S.ctrl!=='gesture'||e.pointerType==='mouse')return;e.preventDefault();au();
  if(tp.id!==null){act('R180');return}
- tp.id=e.pointerId;tp.sx=tp.lx=e.clientX;tp.sy=tp.ly=e.clientY;tp.t=performance.now();tp.moved=false;tp.sm=[[tp.t,e.clientY]];try{stage.setPointerCapture(e.pointerId)}catch(_){}});
-stage.addEventListener('pointermove',e=>{if(e.pointerId!==tp.id)return;const now=performance.now();tp.sm.push([now,e.clientY]);if(tp.sm.length>8)tp.sm.shift();
+ tp.id=e.pointerId;tp.sx=tp.lx=e.clientX;tp.sy=tp.ly=e.clientY;tp.t=performance.now();tp.moved=false;tp.sm=[[tp.t,e.clientX,e.clientY]];try{stage.setPointerCapture(e.pointerId)}catch(_){}});
+stage.addEventListener('pointermove',e=>{if(e.pointerId!==tp.id)return;const now=performance.now();tp.sm.push([now,e.clientX,e.clientY]);if(tp.sm.length>8)tp.sm.shift();
  const st=C*S.sens;let dx=e.clientX-tp.lx;while(dx>=st){act('MR');tp.lx+=st;dx-=st;tp.moved=true}while(dx<=-st){act('ML');tp.lx-=st;dx+=st;tp.moved=true}
  const tdx=Math.abs(e.clientX-tp.sx),tdy=e.clientY-tp.sy;let dy=e.clientY-tp.ly;
  if(dy<0)tp.ly=e.clientY;else if(tdy>tdx)while(dy>=C){act('S1');tp.ly+=C;dy-=C;tp.moved=true}});
+let lastTap=null;
 const tend=e=>{if(e.pointerId!==tp.id)return;const now=performance.now(),dt=now-tp.t,tdx=e.clientX-tp.sx,tdy=e.clientY-tp.sy;
- let o=tp.sm[0];for(const s of tp.sm)if(now-s[0]<=90){o=s;break}const vy=(e.clientY-o[1])/Math.max(16,now-o[0]);
+ let o=tp.sm[0];for(const s of tp.sm)if(now-s[0]<=90){o=s;break}const el=Math.max(16,now-o[0]),vx=(e.clientX-o[1])/el,vy=(e.clientY-o[2])/el;
  if(vy>0.7&&tdy>C*1.2&&Math.abs(tdx)<tdy)act('H');
- else if(vy<-0.7&&-tdy>C*1.5&&Math.abs(tdx)<-tdy)act('HOLD');
- else if(!tp.moved&&dt<300&&Math.hypot(tdx,tdy)<C*0.8){const r=stage.getBoundingClientRect();act(e.clientX<r.left+r.width/2?'CCW':'CW')}
+ else if(vx>0.9&&tdx>C*1.5&&dt<260&&tdx>Math.abs(tdy)*1.5)act('HOLD');
+ else if(!tp.moved&&dt<300&&Math.hypot(tdx,tdy)<C*0.8){
+  if(lastTap&&now-lastTap.t<300&&Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<C*2&&G&&G.p===lastTap.p){Object.assign(G.p,lastTap.s);Object.assign(G,lastTap.g);lastTap=null;act('H')}
+  else{const p=G&&G.p,sn=p?{p,s:{x:p.x,y:p.y,r:p.r},g:{lastRot:G.lastRot,kick:G.kick,lock:G.lock,resets:G.resets},t:now,x:e.clientX,y:e.clientY}:null;
+   const r=stage.getBoundingClientRect();act(e.clientX<r.left+r.width/2?'CCW':'CW');lastTap=sn}}
  tp.id=null};
 stage.addEventListener('pointerup',tend);stage.addEventListener('pointercancel',e=>{if(e.pointerId===tp.id)tp.id=null});
 /* ---------- sound ---------- */
@@ -207,7 +211,7 @@ function draw(){cx.clearRect(0,0,CW_,CH_);
    if(opp.inc>0){cx.fillStyle='#ff8a5d';const h=Math.min(20,opp.inc)*m;cx.fillRect(ox+m*10+C*.15,oy+C*.1+m*20-h,C*.14,h)}}}
  if(phase==='count'){cx.fillStyle='rgba(10,18,20,.55)';cx.fillRect(BX,BY,C*10,C*20);txt(String(Math.ceil(countT/1000)),BX+C*5,BY+C*11,C*3.2,'#ff5d5d','center','"Dela Gothic One"',400)}
  if(phase==='play'&&G&&G.lines===0&&G.sent===0&&performance.now()-G.t0<6000&&S.ctrl==='gesture'&&touch){
-  cx.globalAlpha=.85;const s=Math.max(12,C*.5);['左右ドラッグ：移動','下へはじく：ハードドロップ','ゆっくり下：ソフトドロップ','上へはじく：ホールド','左／右タップ：回転'].forEach((t,i)=>txt(t,BX+C*5,BY+C*13+i*s*1.6,s,'#eaf4f2','center'));cx.globalAlpha=1}}
+  cx.globalAlpha=.85;const s=Math.max(12,C*.5);['左右ドラッグ：移動','ダブルタップ：ハードドロップ','ゆっくり下：ソフトドロップ','右へはじく：ホールド','左／右タップ：回転'].forEach((t,i)=>txt(t,BX+C*5,BY+C*13+i*s*1.6,s,'#eaf4f2','center'));cx.globalAlpha=1}}
 /* ---------- loop ---------- */
 let last=performance.now(),pushAt=0;
 function frame(t){const dt=Math.min(50,t-last);last=t;
@@ -289,7 +293,7 @@ function setUI(back){const prev=phase;if(phase==='play'&&G&&G.mode==='solo')phas
  <label for="sC">スマホの操作方法</label><select id="sC"><option value="gesture">ジェスチャー（ドラッグ・タップ・はじく）</option><option value="buttons">画面ボタン</option><option value="keys">キーボードのみ</option></select>
  <div class="row"><div><label for="sD">DAS（長押しで連続移動までの時間 ms）</label><input id="sD" type="number" min="0" max="400" value="${S.das}"></div><div><label for="sA">ARR（連続移動の間隔 ms／0=瞬間）</label><input id="sA" type="number" min="0" max="100" value="${S.arr}"></div></div>
  <div class="row"><div><label for="sS">ソフトドロップ速度（倍／41以上=瞬間）</label><input id="sS" type="number" min="2" max="41" value="${S.sdf}"></div><div><label for="sG">ドラッグ感度（小さいほど敏感）</label><input id="sG" type="number" min="0.5" max="2" step="0.1" value="${S.sens}"></div></div>
- <div class="keys">キーボード：<kbd>←</kbd><kbd>→</kbd>移動　<kbd>↓</kbd>ソフト　<kbd>Space</kbd>ハード　<kbd>↑</kbd>/<kbd>X</kbd>右回転　<kbd>Z</kbd>/<kbd>Ctrl</kbd>左回転　<kbd>A</kbd>180°　<kbd>C</kbd>/<kbd>Shift</kbd>ホールド<br>ジェスチャー：2本目の指でタップすると180°回転</div>
+ <div class="keys">キーボード：<kbd>←</kbd><kbd>→</kbd>移動　<kbd>↓</kbd>ソフト　<kbd>Space</kbd>ハード　<kbd>↑</kbd>/<kbd>X</kbd>右回転　<kbd>Z</kbd>/<kbd>Ctrl</kbd>左回転　<kbd>A</kbd>180°　<kbd>C</kbd>/<kbd>Shift</kbd>ホールド<br>ジェスチャー：ダブルタップでハードドロップ、右へはじくとホールド、2本目の指でタップすると180°回転</div>
  <button class="go" id="bOk">保存して戻る</button></div>`);
  $('#sC').value=S.ctrl;
  $('#bOk').onclick=()=>{const num=(id,a,b,d)=>{const v=parseFloat($(id).value);return isFinite(v)?Math.min(b,Math.max(a,v)):d};
